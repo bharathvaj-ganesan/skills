@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cache-Aside Reads</title>
+<meta name="description" content="An interactive primer: how a cache-aside read works, step by step.">
+<!--
+  visual-primer template
+  ──────────────────────
+  Keep: the <style>, the ENGINE script, and the page skeleton.
+  Replace: everything inside the PRIMER data block, plus the hero, TL;DR,
+  mental-model, trade-offs and recap copy in the HTML below.
+  Docs: references/interaction-patterns.md (data model + engine),
+        references/page-anatomy.md (sections + copy rules).
+-->
+<style>
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --surface-2: #f0eee8; --border: #dedad0;
+  --text: #1d1c19; --muted: #6b675d; --faint: #a7a296;
+  --accent: #2f6fed;   /* the thing happening now */
+  --data: #0f9d76;     /* payloads, success, "data is here" */
+  --async: #b26bff;    /* async / background / queued work */
+  --error: #e0453a;    /* failure paths */
+  --warn: #c98a06;     /* degraded / slow */
+  --k-client: #5b6b8c; --k-service: #2f6fed; --k-store: #0f9d76; --k-queue: #b26bff; --k-external: #c98a06;
+  --radius: 12px; --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12131a; --surface: #1a1c25; --surface-2: #222532; --border: #2e3242;
+    --text: #e9e9ee; --muted: #9a9cad; --faint: #5d6073;
+    --accent: #6d9bff; --data: #3fd0a4; --async: #c79bff; --error: #ff6b61; --warn: #f0b43c;
+    --k-client: #8e9bbd; --k-service: #6d9bff; --k-store: #3fd0a4; --k-queue: #c79bff; --k-external: #f0b43c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12131a; --surface: #1a1c25; --surface-2: #222532; --border: #2e3242;
+  --text: #e9e9ee; --muted: #9a9cad; --faint: #5d6073;
+  --accent: #6d9bff; --data: #3fd0a4; --async: #c79bff; --error: #ff6b61; --warn: #f0b43c;
+  --k-client: #8e9bbd; --k-service: #6d9bff; --k-store: #3fd0a4; --k-queue: #c79bff; --k-external: #f0b43c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); }
+code, pre, kbd { font-family: var(--mono); font-size: .86em; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0; }
+.brand { font-weight: 650; letter-spacing: -.01em; }
+.brand small { color: var(--muted); font-weight: 500; margin-left: 8px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.btn { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-height: 36px; }
+.btn:hover { border-color: var(--faint); }
+.btn[aria-pressed="true"], .btn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.btn:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.hero { padding: 28px 0 8px; }
+.eyebrow { color: var(--muted); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+.hero h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.08; letter-spacing: -.025em; margin: 8px 0 6px; }
+.tagline { color: var(--muted); font-size: 18px; margin: 0 0 18px; }
+.tagline b { color: var(--text); font-weight: 600; }
+.tldr { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 18px; max-width: 78ch; }
+.tldr strong { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+
+section.block { padding: 36px 0 8px; }
+section.block > h2 { font-size: 24px; letter-spacing: -.015em; margin: 0 0 4px; }
+section.block > p.lead { color: var(--muted); margin: 0 0 16px; max-width: 72ch; }
+
+/* ── Lab: stage + side panel ── */
+.lab { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .lab { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.stage { overflow: hidden; }
+.stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; min-height: 34px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.seg-label { font-size: 12px; color: var(--muted); margin-right: 6px; }
+.canvas { position: relative; background:
+  radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 22px 22px, var(--surface); }
+.canvas svg { display: block; width: 100%; height: auto; }
+.readouts { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.readout { font: 12px/1.2 var(--mono); background: var(--surface-2); border-radius: 6px; padding: 6px 8px; color: var(--muted); }
+.readout b { color: var(--text); font-weight: 600; margin-left: 4px; }
+.readout.changed b { color: var(--accent); }
+.controls { display: grid; grid-template-columns: auto auto auto 1fr auto auto; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.controls input[type=range] { width: 100%; accent-color: var(--accent); }
+.counter { font: 13px var(--mono); color: var(--muted); white-space: nowrap; }
+.hint { font-size: 12px; color: var(--faint); padding: 0 12px 10px; }
+.hint kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface-2); color: var(--muted); }
+@media (max-width: 520px) {
+  .controls { grid-template-columns: auto auto auto 1fr; }
+  .controls .counter { grid-column: 1 / 4; } .controls #speed { grid-column: 4; justify-self: end; }
+  /* keep diagram text legible: let the canvas scroll sideways instead of shrinking */
+  .canvas { overflow-x: auto; } .canvas svg { min-width: 600px; }
+}
+
+.panel { display: flex; flex-direction: column; min-height: 420px; }
+.step-head { padding: 16px 18px 4px; }
+.step-kicker { font: 12px var(--mono); color: var(--accent); }
+.step-head h3 { margin: 4px 0 6px; font-size: 20px; letter-spacing: -.01em; }
+.narration { padding: 0 18px 12px; margin: 0; color: var(--text); }
+.tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+.tabs button { border: 0; background: none; padding: 8px 10px; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+.tabpanel { padding: 14px 18px 18px; flex: 1; overflow: auto; max-height: 460px; }
+.tabpanel[hidden] { display: none; }
+.why li { margin-bottom: 6px; }
+.code { font: 12.5px/1.6 var(--mono); background: var(--surface-2); border-radius: 8px; padding: 8px 0; overflow-x: auto; }
+.code .file { font-size: 11px; color: var(--muted); padding: 0 12px 6px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+.code .ln { display: block; padding: 0 12px; white-space: pre; border-left: 3px solid transparent; }
+.code .ln i { display: inline-block; width: 2.4em; color: var(--faint); font-style: normal; user-select: none; }
+.code .ln.hl { background: color-mix(in srgb, var(--accent) 14%, transparent); border-left-color: var(--accent); }
+.code .note { display: block; margin: 2px 12px 6px 3.4em; font-family: var(--sans); font-size: 12px; color: var(--accent); }
+.inspect dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 10px 0; font-size: 14px; }
+.inspect dt { color: var(--muted); }
+.inspect dd { margin: 0; }
+.empty { color: var(--muted); font-size: 14px; }
+
+/* ── SVG diagram classes (engine toggles these) ── */
+.node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; transition: stroke .25s, fill .25s; }
+.node .kindbar { stroke: none; }
+.node text { fill: var(--text); font: 600 14px var(--sans); }
+.node text.sub { fill: var(--muted); font: 11px var(--mono); }
+.node { cursor: pointer; transition: opacity .25s; }
+.node.active rect.box { stroke: var(--accent); stroke-width: 2.5; fill: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.node.error rect.box { stroke: var(--error); fill: color-mix(in srgb, var(--error) 9%, var(--surface)); }
+.node.dim { opacity: .45; }
+.node.inspected rect.box { stroke-dasharray: 5 4; }
+.link { stroke: var(--border); stroke-width: 2; fill: none; transition: stroke .25s; }
+.link.active { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 7 6; animation: flow .8s linear infinite; }
+.link.error { stroke: var(--error); }
+.link-label { fill: var(--muted); font: 11px var(--mono); }
+.packet { fill: var(--accent); }
+.packet.data { fill: var(--data); } .packet.error { fill: var(--error); } .packet.async { fill: var(--async); }
+.packet-label { font: 600 11px var(--mono); fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+.lifeline { stroke: var(--border); stroke-dasharray: 4 5; }
+.msg line { stroke: var(--faint); stroke-width: 1.5; }
+.msg text { fill: var(--muted); font: 12px var(--mono); }
+.msg.past line { stroke: var(--muted); } .msg.past text { fill: var(--muted); }
+.msg.now line { stroke: var(--accent); stroke-width: 2.5; } .msg.now text { fill: var(--text); font-weight: 700; }
+.msg.now.error line { stroke: var(--error); }
+.msg.future { opacity: .25; }
+.msg-note rect { fill: var(--surface-2); stroke: var(--border); }
+.msg-note.now rect { stroke: var(--accent); }
+.msg-note text { fill: var(--text); font: 11px var(--mono); }
+@keyframes flow { to { stroke-dashoffset: -26; } }
+@media (prefers-reduced-motion: reduce) { .link.active { animation: none; } * { transition: none !important; } }
+
+/* ── Content sections ── */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.tile { padding: 16px 18px; }
+.tile h4 { margin: 0 0 6px; font-size: 15px; }
+.tile p { margin: 0; color: var(--muted); font-size: 14px; }
+.tile.good { border-top: 3px solid var(--data); } .tile.bad { border-top: 3px solid var(--error); } .tile.meh { border-top: 3px solid var(--warn); }
+.takeaways { counter-reset: t; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.takeaways li { counter-increment: t; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px 12px 52px; position: relative; }
+.takeaways li::before { content: counter(t, decimal-leading-zero); position: absolute; left: 16px; top: 12px; font: 600 13px var(--mono); color: var(--accent); }
+.glossary { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 16px 0 0; }
+.glossary dt { font-family: var(--mono); font-size: 14px; }
+.glossary dd { margin: 0; color: var(--muted); }
+footer { color: var(--faint); font-size: 13px; padding: 40px 0 32px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">Primer <small>visual-primer</small></div>
+    <button class="btn" id="theme" aria-label="Toggle color theme">◐ Theme</button>
+  </header>
+
+  <!-- 1. HERO + TL;DR -->
+  <section class="hero">
+    <div class="eyebrow">Flow · Caching</div>
+    <h1>How a cache-aside read works</h1>
+    <p class="tagline"><b>Check</b> · <b>Fetch</b> · <b>Remember</b></p>
+    <div class="tldr"><strong>TL;DR</strong>
+      The API asks Redis first. On a hit it answers in about 2&nbsp;ms. On a miss it reads Postgres, writes the row into Redis with a TTL, and answers. The next caller gets the fast path.
+    </div>
+  </section>
+
+  <!-- 2. MENTAL MODEL -->
+  <section class="block">
+    <h2>The mental model</h2>
+    <p class="lead">Think of the cache as a sticky note on your monitor and the database as the filing cabinet. Read the note first. Only walk to the cabinet when the note is missing, and write a new note when you come back.</p>
+  </section>
+
+  <!-- 3. THE LAB (stage + stepper + panel) -->
+  <section class="block" aria-labelledby="lab-h">
+    <h2 id="lab-h">Step through it</h2>
+    <p class="lead">Pick a scenario, then press <b>Next</b> or use the arrow keys. Click any box to inspect it.</p>
+    <div class="lab">
+      <div class="card stage">
+        <div class="stage-bar">
+          <div><span class="seg-label">Scenario</span><div class="seg" id="tracks" role="group" aria-label="Scenario"></div></div>
+          <div class="seg" id="views" role="group" aria-label="View"></div>
+        </div>
+        <div class="canvas" id="canvas"></div>
+        <div class="readouts" id="readouts" aria-label="Live readouts"></div>
+        <div class="controls">
+          <button class="btn" id="prev" aria-label="Previous step">←</button>
+          <button class="btn" id="play" aria-label="Play">▶</button>
+          <button class="btn" id="next" aria-label="Next step">→</button>
+          <input type="range" id="scrub" min="0" value="0" aria-label="Scrub steps">
+          <span class="counter" id="counter">1 / 1</span>
+          <button class="btn" id="speed" aria-label="Playback speed">1×</button>
+        </div>
+        <div class="hint"><kbd>←</kbd> <kbd>→</kbd> step · <kbd>Space</kbd> play · <kbd>1</kbd>–<kbd>9</kbd> views · <kbd>S</kbd> scenario · click a box to inspect · <kbd>Esc</kbd> close</div>
+      </div>
+
+      <div class="card panel">
+        <div class="step-head">
+          <div class="step-kicker" id="kicker"></div>
+          <h3 id="step-title"></h3>
+        </div>
+        <p class="narration" id="narration" aria-live="polite"></p>
+        <div class="tabs" role="tablist">
+          <button role="tab" id="tab-why" aria-selected="true" aria-controls="p-why">Why</button>
+          <button role="tab" id="tab-code" aria-selected="false" aria-controls="p-code">Code</button>
+          <button role="tab" id="tab-inspect" aria-selected="false" aria-controls="p-inspect">Inspect</button>
+        </div>
+        <div class="tabpanel" id="p-why" role="tabpanel"></div>
+        <div class="tabpanel" id="p-code" role="tabpanel" hidden></div>
+        <div class="tabpanel inspect" id="p-inspect" role="tabpanel" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. TRADE-OFFS / EDGE CASES -->
+  <section class="block">
+    <h2>Trade-offs</h2>
+    <p class="lead">What this design buys, and what it costs.</p>
+    <div class="grid2">
+      <div class="card tile good"><h4>Fast repeat reads</h4><p>Hot keys come from memory. Postgres only sees the misses.</p></div>
+      <div class="card tile meh"><h4>Stale for up to one TTL</h4><p>A write to Postgres is not seen until the key expires, unless the writer also deletes the key.</p></div>
+      <div class="card tile bad"><h4>Stampede on a cold key</h4><p>Many callers missing at once all hit Postgres. Use a short lock or request coalescing.</p></div>
+    </div>
+  </section>
+
+  <!-- 5. RECAP -->
+  <section class="block">
+    <h2>Recap</h2>
+    <ol class="takeaways">
+      <li>Always read the cache first. The database is the fallback.</li>
+      <li>On a miss, the <em>reader</em> fills the cache. That is what "cache-aside" means.</li>
+      <li>The TTL caps how stale data can get. Pick it per key type.</li>
+      <li>A cache outage should slow you down, not break you. Fall through to the database.</li>
+    </ol>
+    <dl class="glossary">
+      <dt>hit</dt><dd>The key was in the cache.</dd>
+      <dt>miss</dt><dd>The key was not in the cache, so we went to the source of truth.</dd>
+      <dt>TTL</dt><dd>Time to live. Redis deletes the key after this many seconds.</dd>
+    </dl>
+  </section>
+
+  <footer>Built with the visual-primer skill. Every box and step maps to real code: see the Code tab.</footer>
+</div>
+
+<!-- ═══════════════ PRIMER DATA — replace this block ═══════════════ -->
+<script>
+const PRIMER = {
+  // Boxes on the graph view. x/y are the box CENTER in a 760×340 viewBox.
+  nodes: {
+    client: { label: "Client",   sub: "browser",       kind: "client",  x: 90,  y: 170, role: "Asks for user 42.", ref: null },
+    api:    { label: "API",      sub: "users.ts",      kind: "service", x: 330, y: 170, role: "Owns the read logic: cache first, then DB.", ref: { file: "users", lines: [1, 14] } },
+    cache:  { label: "Redis",    sub: "user:{id}",     kind: "store",   x: 590, y: 70,  role: "Holds recent user rows for 300 s.", ref: { file: "users", lines: [3, 4] } },
+    db:     { label: "Postgres", sub: "users table",   kind: "store",   x: 590, y: 270, role: "Source of truth. Slow-ish, always right.", ref: { file: "users", lines: [8, 9] } }
+  },
+  // Lines drawn between boxes (undirected). Steps light them up by id.
+  links: [
+    { id: "client-api", a: "client", b: "api" },
+    { id: "api-cache",  a: "api",    b: "cache" },
+    { id: "api-db",     a: "api",    b: "db" }
+  ],
+  // Lifeline order for the sequence view.
+  sequence: ["client", "api", "cache", "db"],
+  views: [
+    { id: "graph",    label: "Diagram" },
+    { id: "sequence", label: "Sequence" }
+  ],
+  // Real code excerpts. Line numbers are relative to `start`.
+  code: {
+    users: { file: "src/users.ts", start: 1, src:
+`export async function getUser(id: string) {
+  const key = \`user:\${id}\`;
+  const cached = await redis.get(key);
+  if (cached) return JSON.parse(cached);
+
+  // miss: fall through to the source of truth
+  const user = await db.query(
+    "SELECT * FROM users WHERE id = $1", [id]
+  ).then(r => r.rows[0]);
+
+  if (user) {
+    await redis.set(key, JSON.stringify(user), "EX", 300);
+  }
+  return user;
+}` }
+  },
+  // Scenarios. Each is an ordered list of steps (5–15 is the sweet spot).
+  tracks: {
+    hit: { label: "Cache hit", steps: [
+      { title: "Request arrives", narration: "The client asks the API for user 42.",
+        nodes: ["client", "api"], links: ["client-api"], packet: { from: "client", to: "api", label: "GET /users/42" },
+        code: { file: "users", lines: [1] }, readouts: { latency: "0 ms", "redis": "user:42 ✓", "db queries": 0 },
+        why: ["Every read goes through one function, <code>getUser</code>. That keeps the caching rule in one place."] },
+      { title: "Check the cache", narration: "The API builds the key and asks Redis for it.",
+        nodes: ["api", "cache"], links: ["api-cache"], packet: { from: "api", to: "cache", label: "GET user:42" },
+        code: { file: "users", lines: [2, 3] }, readouts: { latency: "1 ms" },
+        why: ["The key format <code>user:{id}</code> is the contract between readers and writers.", "Redis answers from memory, typically under 1 ms."] },
+      { title: "Hit: data comes back", narration: "Redis has the row. It returns the JSON string.",
+        nodes: ["cache", "api"], links: ["api-cache"], packet: { from: "cache", to: "api", label: "{id:42,…}", tone: "data" },
+        code: { file: "users", lines: [4] }, readouts: { latency: "2 ms" },
+        why: ["Postgres is never touched on this path. That is the whole point."] },
+      { title: "Respond", narration: "The API parses the JSON and returns it to the client.",
+        nodes: ["api", "client"], links: ["client-api"], packet: { from: "api", to: "client", label: "200 OK", tone: "data" },
+        code: { file: "users", lines: [4] }, readouts: { latency: "2 ms" } }
+    ]},
+    miss: { label: "Cache miss", steps: [
+      { title: "Request arrives", narration: "The client asks the API for user 42.",
+        nodes: ["client", "api"], links: ["client-api"], packet: { from: "client", to: "api", label: "GET /users/42" },
+        code: { file: "users", lines: [1] }, readouts: { latency: "0 ms", "redis": "empty", "db queries": 0 } },
+      { title: "Check the cache", narration: "The API asks Redis for user:42.",
+        nodes: ["api", "cache"], links: ["api-cache"], packet: { from: "api", to: "cache", label: "GET user:42" },
+        code: { file: "users", lines: [2, 3] }, readouts: { latency: "1 ms" } },
+      { title: "Miss", narration: "Redis has nothing for that key, so it returns null.",
+        nodes: ["cache", "api"], links: ["api-cache"], packet: { from: "cache", to: "api", label: "nil", tone: "error" },
+        code: { file: "users", lines: [4] }, readouts: { latency: "2 ms" },
+        why: ["A miss is normal. It happens on first read, after a TTL expires, or after a delete."] },
+      { title: "Read the source of truth", narration: "The API queries Postgres for the row.",
+        nodes: ["api", "db"], links: ["api-db"], packet: { from: "api", to: "db", label: "SELECT … id=42" },
+        code: { file: "users", lines: [6, 7, 8, 9] }, readouts: { latency: "3 ms", "db queries": 1 } },
+      { title: "Row comes back", narration: "Postgres returns user 42.",
+        nodes: ["db", "api"], links: ["api-db"], packet: { from: "db", to: "api", label: "row", tone: "data" },
+        code: { file: "users", lines: [9] }, readouts: { latency: "18 ms" },
+        why: ["This is the slow hop: a network round trip plus a disk or buffer read."] },
+      { title: "Remember it", narration: "The API writes the row into Redis with a 300 s TTL.",
+        nodes: ["api", "cache"], links: ["api-cache"], packet: { from: "api", to: "cache", label: "SET EX 300", tone: "async" },
+        code: { file: "users", lines: [11, 12, 13] }, readouts: { latency: "19 ms", "redis": "user:42 ✓ (300 s)" },
+        why: ["The reader fills the cache. Writers do not have to.", "The TTL caps staleness at 5 minutes."] },
+      { title: "Respond", narration: "The API returns the row. The next read for user 42 is a hit.",
+        nodes: ["api", "client"], links: ["client-api"], packet: { from: "api", to: "client", label: "200 OK", tone: "data" },
+        code: { file: "users", lines: [14] }, readouts: { latency: "19 ms" } }
+    ]},
+    down: { label: "Redis down", steps: [
+      { title: "Request arrives", narration: "The client asks the API for user 42.",
+        nodes: ["client", "api"], links: ["client-api"], packet: { from: "client", to: "api", label: "GET /users/42" },
+        code: { file: "users", lines: [1] }, readouts: { latency: "0 ms", "redis": "unreachable", "db queries": 0 } },
+      { title: "Cache call fails", narration: "Redis does not answer. As written, this throws and the request fails.",
+        nodes: ["api", "cache"], links: ["api-cache"], error: ["cache"], packet: { from: "api", to: "cache", label: "timeout", tone: "error" },
+        code: { file: "users", lines: [3], note: "No try/catch here: a Redis outage becomes a 500." }, readouts: { latency: "500 ms" },
+        why: ["This is a real gap in the code. Wrap the cache call and treat errors as a miss."] },
+      { title: "Request fails", narration: "The client gets a 500 even though Postgres is healthy.",
+        nodes: ["api", "client"], links: ["client-api"], error: ["api"], packet: { from: "api", to: "client", label: "500", tone: "error" },
+        code: { file: "users", lines: [3] }, readouts: { latency: "501 ms" } }
+    ]}
+  }
+};
+</script>
+
+<!-- ═══════════════ ENGINE — keep as is ═══════════════ -->
+<script>
+(() => {
+  const P = PRIMER, NS = "http://www.w3.org/2000/svg";
+  const $ = s => document.querySelector(s);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const trackIds = Object.keys(P.tracks);
+  const S = { track: trackIds[0], i: 0, view: P.views[0].id, playing: false, speed: 1, inspected: null, tab: "why", timer: null };
+  const W = 760, H = 340, BW = 150, BH = 58;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  const steps = () => P.tracks[S.track].steps;
+  const step = () => steps()[S.i];
+
+  // Point where the segment from box center (cx,cy) toward (tx,ty) leaves the box.
+  function edgePoint(n, tx, ty, pad = 4) {
+    const dx = tx - n.x, dy = ty - n.y; if (!dx && !dy) return { x: n.x, y: n.y };
+    const t = Math.min((BW / 2 + pad) / Math.abs(dx || 1e-9), (BH / 2 + pad) / Math.abs(dy || 1e-9));
+    return { x: n.x + dx * t, y: n.y + dy * t };
+  }
+  function defs(svg) {
+    const d = el("defs", {}, svg);
+    for (const [id, color] of [["arr", "var(--faint)"], ["arr-now", "var(--accent)"], ["arr-err", "var(--error)"], ["arr-past", "var(--muted)"]]) {
+      const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, d);
+      el("path", { d: "M0,0 L10,5 L0,10 z", style: `fill:${color}` }, m);
+    }
+  }
+
+  // ── Graph view ──
+  function renderGraph() {
+    const s = step(), svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Component diagram" });
+    defs(svg);
+    for (const l of P.links) {
+      const a = P.nodes[l.a], b = P.nodes[l.b];
+      const p = el("path", { d: `M${a.x},${a.y} L${b.x},${b.y}`, class: "link" }, svg);
+      if ((s.links || []).includes(l.id)) p.classList.add(s.packet && s.packet.tone === "error" ? "error" : "active");
+      if (l.label) { const t = el("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 8, "text-anchor": "middle", class: "link-label" }, svg); t.textContent = l.label; }
+    }
+    for (const [id, n] of Object.entries(P.nodes)) {
+      const g = el("g", { class: "node", tabindex: 0, role: "button", "aria-label": `Inspect ${n.label}`, "data-node": id }, svg);
+      if ((s.nodes || []).includes(id)) g.classList.add("active"); else g.classList.add("dim");
+      if ((s.error || []).includes(id)) g.classList.add("error");
+      if (S.inspected === id) g.classList.add("inspected");
+      el("rect", { class: "box", x: n.x - BW / 2, y: n.y - BH / 2, width: BW, height: BH, rx: 10 }, g);
+      el("rect", { class: "kindbar", x: n.x - BW / 2, y: n.y - BH / 2 + 10, width: 4, height: BH - 20, rx: 2, style: `fill:var(--k-${n.kind || "service"})` }, g);
+      const t = el("text", { x: n.x, y: n.y - (n.sub ? 3 : -5), "text-anchor": "middle" }, g); t.textContent = n.label;
+      if (n.sub) {
+        const u = el("text", { x: n.x, y: n.y + 15, "text-anchor": "middle", class: "sub" }, g);
+        u.textContent = n.sub.length > 20 ? n.sub.slice(0, 19) + "…" : n.sub;
+        el("title", {}, g).textContent = `${n.label} — ${n.sub}`;
+      }
+      g.addEventListener("click", () => inspect(id));
+      g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); inspect(id); } });
+    }
+    if (s.packet && P.nodes[s.packet.from] && P.nodes[s.packet.to]) {
+      const a = P.nodes[s.packet.from], b = P.nodes[s.packet.to];
+      const p0 = edgePoint(a, b.x, b.y), p1 = edgePoint(b, a.x, a.y);
+      const tone = s.packet.tone || "";
+      const g = el("g", {}, svg);
+      el("circle", { r: 7, class: `packet ${tone}`, cx: 0, cy: 0 }, g);
+      if (s.packet.label) { const t = el("text", { x: 0, y: -13, "text-anchor": "middle", class: "packet-label" }, g); t.textContent = s.packet.label; }
+      if (reduced) g.setAttribute("transform", `translate(${(p0.x + p1.x) / 2},${(p0.y + p1.y) / 2})`);
+      else {
+        const am = el("animateMotion", { dur: `${0.9 / S.speed}s`, fill: "freeze", begin: "indefinite", path: `M${p0.x},${p0.y} L${p1.x},${p1.y}` }, g);
+        requestAnimationFrame(() => am.beginElement && am.beginElement());
+      }
+    }
+    return svg;
+  }
+
+  // ── Sequence view (generated from the current track) ──
+  function renderSequence() {
+    const order = P.sequence || Object.keys(P.nodes), list = steps();
+    const colW = W / order.length, top = 46, row = 40, h = top + list.length * row + 20;
+    const svg = el("svg", { viewBox: `0 0 ${W} ${h}`, role: "img", "aria-label": "Sequence diagram" });
+    defs(svg);
+    const X = id => colW * order.indexOf(id) + colW / 2;
+    order.forEach(id => {
+      const n = P.nodes[id], x = X(id);
+      const g = el("g", { class: "node" + ((step().nodes || []).includes(id) ? " active" : ""), "data-node": id, tabindex: 0, role: "button", "aria-label": `Inspect ${n.label}` }, svg);
+      el("rect", { class: "box", x: x - 60, y: 6, width: 120, height: 30, rx: 8 }, g);
+      const t = el("text", { x, y: 26, "text-anchor": "middle" }, g); t.textContent = n.label;
+      g.addEventListener("click", () => inspect(id));
+      el("line", { x1: x, y1: 36, x2: x, y2: h - 8, class: "lifeline" }, svg);
+    });
+    list.forEach((s, k) => {
+      const y = top + k * row + row / 2, phase = k < S.i ? "past" : k === S.i ? "now" : "future";
+      if (s.packet) {
+        const x1 = X(s.packet.from), x2 = X(s.packet.to), err = s.packet.tone === "error";
+        const g = el("g", { class: `msg ${phase}${err ? " error" : ""}` }, svg);
+        const mk = phase === "now" ? (err ? "arr-err" : "arr-now") : phase === "past" ? "arr-past" : "arr";
+        el("line", { x1: x1 + Math.sign(x2 - x1) * 4, y1: y, x2: x2 - Math.sign(x2 - x1) * 6, y2: y, "marker-end": `url(#${mk})`, ...(s.packet.tone === "data" || s.packet.tone === "error" ? { "stroke-dasharray": "5 4" } : {}) }, g);
+        const t = el("text", { x: (x1 + x2) / 2, y: y - 7, "text-anchor": "middle" }, g); t.textContent = `${k + 1}. ${s.packet.label || s.title}`;
+        g.style.cursor = "pointer"; g.addEventListener("click", () => go(k));
+      } else {
+        const id = (s.nodes || [order[0]])[0], x = X(id);
+        const g = el("g", { class: `msg-note msg ${phase}` }, svg);
+        el("rect", { x: x + 8, y: y - 12, width: 170, height: 22, rx: 5 }, g);
+        const t = el("text", { x: x + 16, y: y + 3 }, g); t.textContent = `${k + 1}. ${s.title}`;
+        g.style.cursor = "pointer"; g.addEventListener("click", () => go(k));
+      }
+    });
+    return svg;
+  }
+
+  const RENDER = { graph: renderGraph, sequence: renderSequence };
+
+  // ── Side panel ──
+  function codeBlock(ref) {
+    if (!ref || !P.code[ref.file]) return `<p class="empty">No code for this step.</p>`;
+    const c = P.code[ref.file], hl = new Set(ref.lines || []), lines = c.src.split("\n");
+    const last = Math.max(...(ref.lines && ref.lines.length ? ref.lines : [0]));
+    return `<div class="code"><div class="file">${esc(c.file)}${ref.lines && ref.lines.length ? ` · L${c.start + Math.min(...ref.lines) - 1}${ref.lines.length > 1 ? "–" + (c.start + last - 1) : ""}` : ""}</div>` +
+      lines.map((l, k) => `<span class="ln${hl.has(k + 1) ? " hl" : ""}"><i>${c.start + k}</i>${esc(l) || " "}</span>` +
+        (ref.note && k + 1 === last ? `<span class="note">↳ ${esc(ref.note)}</span>` : "")).join("") + `</div>`;
+  }
+  function renderPanel() {
+    const s = step(), n = steps().length;
+    $("#kicker").textContent = `${P.tracks[S.track].label} · step ${S.i + 1} of ${n}`;
+    $("#step-title").textContent = s.title;
+    $("#narration").textContent = s.narration || "";
+    $("#p-why").innerHTML = s.why && s.why.length ? `<ul class="why">${s.why.map(w => `<li>${w}</li>`).join("")}</ul>` : `<p class="empty">Nothing extra here. Press → to continue.</p>`;
+    $("#p-code").innerHTML = codeBlock(s.code);
+    if (S.inspected) {
+      const nd = P.nodes[S.inspected];
+      $("#p-inspect").innerHTML = `<h4 style="margin:0">${esc(nd.label)}</h4><dl>
+        <dt>Kind</dt><dd>${esc(nd.kind || "—")}</dd><dt>Role</dt><dd>${esc(nd.role || "—")}</dd>
+        ${nd.sub ? `<dt>Detail</dt><dd><code>${esc(nd.sub)}</code></dd>` : ""}
+        <dt>In this step</dt><dd>${(s.nodes || []).includes(S.inspected) ? "Active" : "Idle"}</dd></dl>` + (nd.ref ? codeBlock(nd.ref) : "");
+    } else $("#p-inspect").innerHTML = `<p class="empty">Click a box in the diagram to see what it does and where it lives in the code.</p>`;
+    const hl = $("#p-code .hl"); if (hl && S.tab === "code") hl.scrollIntoView({ block: "nearest" });
+  }
+  let prevReadouts = {};
+  function renderReadouts() {
+    const acc = {}; steps().slice(0, S.i + 1).forEach(s => Object.assign(acc, s.readouts || {}));
+    const box = $("#readouts"); box.innerHTML = "";
+    for (const [k, v] of Object.entries(acc)) {
+      const d = document.createElement("div"); d.className = "readout" + (prevReadouts[k] !== undefined && prevReadouts[k] !== v ? " changed" : "");
+      d.innerHTML = `${esc(k)}<b>${esc(v)}</b>`; box.appendChild(d);
+    }
+    box.hidden = !Object.keys(acc).length; prevReadouts = acc;
+  }
+  function renderChrome() {
+    const n = steps().length;
+    $("#counter").textContent = `${S.i + 1} / ${n}`;
+    $("#scrub").max = n - 1; $("#scrub").value = S.i;
+    $("#prev").disabled = S.i === 0; $("#next").disabled = S.i === n - 1;
+    $("#play").textContent = S.playing ? "❚❚" : "▶"; $("#play").setAttribute("aria-label", S.playing ? "Pause" : "Play");
+    $("#speed").textContent = `${S.speed}×`;
+    document.querySelectorAll("#tracks button").forEach(b => b.setAttribute("aria-pressed", b.dataset.id === S.track));
+    document.querySelectorAll("#views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.id === S.view));
+    for (const t of ["why", "code", "inspect"]) { $(`#tab-${t}`).setAttribute("aria-selected", S.tab === t); $(`#p-${t}`).hidden = S.tab !== t; }
+  }
+  function render() {
+    const c = $("#canvas"); c.innerHTML = ""; c.appendChild((RENDER[S.view] || renderGraph)());
+    renderPanel(); renderReadouts(); renderChrome();
+  }
+
+  // ── Actions ──
+  function go(i) { S.i = Math.max(0, Math.min(steps().length - 1, i)); if (S.i === steps().length - 1) stop(); render(); }
+  function setTrack(id) { S.track = id; S.i = 0; prevReadouts = {}; stop(); render(); }
+  function setView(id) { S.view = id; render(); }
+  function inspect(id) { S.inspected = S.inspected === id ? null : id; S.tab = S.inspected ? "inspect" : "why"; render(); }
+  function stop() { S.playing = false; clearInterval(S.timer); }
+  function togglePlay() {
+    if (S.playing) { stop(); renderChrome(); return; }
+    if (S.i === steps().length - 1) S.i = 0;
+    S.playing = true; render();
+    S.timer = setInterval(() => go(S.i + 1), 2400 / S.speed);
+  }
+
+  // ── Wire up ──
+  for (const id of trackIds) { const b = document.createElement("button"); b.dataset.id = id; b.textContent = P.tracks[id].label; b.onclick = () => setTrack(id); $("#tracks").appendChild(b); }
+  $("#tracks").parentElement.hidden = trackIds.length < 2;
+  P.views.forEach(v => { const b = document.createElement("button"); b.dataset.id = v.id; b.textContent = v.label; b.onclick = () => setView(v.id); $("#views").appendChild(b); });
+  $("#views").hidden = P.views.length < 2;
+  $("#prev").onclick = () => { stop(); go(S.i - 1); };
+  $("#next").onclick = () => { stop(); go(S.i + 1); };
+  $("#play").onclick = togglePlay;
+  $("#scrub").oninput = e => { stop(); go(+e.target.value); };
+  $("#speed").onclick = () => { S.speed = S.speed === 1 ? 2 : S.speed === 2 ? 0.5 : 1; if (S.playing) { stop(); togglePlay(); } else renderChrome(); };
+  for (const t of ["why", "code", "inspect"]) $(`#tab-${t}`).onclick = () => { S.tab = t; renderPanel(); renderChrome(); };
+  document.addEventListener("keydown", e => {
+    if (e.target.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "ArrowRight") { stop(); go(S.i + 1); }
+    else if (e.key === "ArrowLeft") { stop(); go(S.i - 1); }
+    else if (e.key === " " && !e.target.closest("button, [role=button]")) { e.preventDefault(); togglePlay(); }
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(steps().length - 1);
+    else if (e.key === "Escape") { S.inspected = null; S.tab = "why"; render(); }
+    else if (e.key.toLowerCase() === "s") setTrack(trackIds[(trackIds.indexOf(S.track) + 1) % trackIds.length]);
+    else if (/^[1-9]$/.test(e.key) && P.views[+e.key - 1]) setView(P.views[+e.key - 1].id);
+  });
+  // Theme toggle (per-viewer convenience; safe if storage is blocked)
+  const root = document.documentElement;
+  try { const t = localStorage.getItem("primer-theme"); if (t) root.dataset.theme = t; } catch (_) {}
+  $("#theme").onclick = () => {
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("primer-theme", root.dataset.theme); } catch (_) {}
+  };
+  window.primer = { setTrack, setView, go, data: P };  // hook for "Try it yourself" sandboxes
+  render();
+})();
+</script>
+</body>
+</html>
