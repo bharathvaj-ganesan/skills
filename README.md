@@ -13,6 +13,7 @@ A personal collection of agent skills kept in one place. Each skill lives under 
 | [visual-primer](skills/visual-primer) | Explains how something works (implementation, logic, flow, algorithm, state machine, system design, LLD) as an interactive primer page: step-through diagram, scenarios, live readouts, linked real code, and a recap. Inspired by the dilum.dev primers. |
 | [Hallmark](https://www.usehallmark.com/) | Design skill for websites and new pages that helps coding agents create polished, distinctive interfaces. Install with `npx skills add nutlope/hallmark -g`. |
 | [Archify](https://github.com/tt-a1i/archify) | Turns any idea, plan, or codebase into an interactive diagram or one-page answer: 10 diagram types, architecture diagnosis, story videos, and PR walkthroughs. Install with `npx skills add tt-a1i/archify -g`. |
+| [Resume Skills](https://www.skills.sh/paramchoudhary/resumeskills) | A pack of 20 job-search skills: resume tailoring, ATS optimisation, bullet writing and quantifying, JD analysis, cover letters, application-form answers, LinkedIn, interview prep, cold emails, salary negotiation and offer comparison. Install with `npx skills add paramchoudhary/resumeskills -g`. |
 
 ## Use in your projects
 
