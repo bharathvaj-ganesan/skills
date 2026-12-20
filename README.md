@@ -15,6 +15,7 @@ A personal collection of agent skills kept in one place. Each skill lives under 
 | [Archify](https://github.com/tt-a1i/archify) | Turns any idea, plan, or codebase into an interactive diagram or one-page answer: 10 diagram types, architecture diagnosis, story videos, and PR walkthroughs. Install with `npx skills add tt-a1i/archify -g`. |
 | [Resume Skills](https://www.skills.sh/paramchoudhary/resumeskills) | A pack of 20 job-search skills: resume tailoring, ATS optimisation, bullet writing and quantifying, JD analysis, cover letters, application-form answers, LinkedIn, interview prep, cold emails, salary negotiation and offer comparison. Install with `npx skills add paramchoudhary/resumeskills -g`. |
 | [ADR Skill](https://github.com/vercel/ai/blob/main/skills/adr-skill/SKILL.md) | Creates, updates, and consults Architecture Decision Records: captures what was decided and why, checks planned changes against accepted decisions, and bootstraps an ADR log in repos without one. From Vercel's AI SDK repo. Install with `npx skills add vercel/ai --skill adr-skill -g`. |
+| [Humanizer](https://www.skills.sh/blader/humanizer) | Rewrites AI-sounding prose so it reads like a person wrote it: cuts filler, checks 26 patterns from Wikipedia's "Signs of AI writing", and can match your voice from a writing sample. Install with `npx skills add blader/humanizer -g`. |
 
 ## Use in your projects
 
